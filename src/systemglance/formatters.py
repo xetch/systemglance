@@ -1,118 +1,137 @@
-"""Formatters for rendering visual elements in the terminal."""
+"""Output formatting utilities for systemglance."""
 
-from typing import Tuple
+from typing import Union
 
-
-class Colors:
-    """ANSI color codes for terminal output."""
-    
-    RESET = "\033[0m"
-    RED = "\033[91m"
-    GREEN = "\033[92m"
-    YELLOW = "\033[93m"
-    BLUE = "\033[94m"
-    MAGENTA = "\033[95m"
-    CYAN = "\033[96m"
-    WHITE = "\033[97m"
-    BOLD = "\033[1m"
-    DIM = "\033[2m"
-
-
-def get_color_for_percentage(percentage: float) -> str:
-    """Get appropriate color based on usage percentage.
-    
-    Args:
-        percentage: Usage percentage (0-100)
-        
-    Returns:
-        ANSI color code string
-    """
-    if percentage >= 90:
-        return Colors.RED
-    elif percentage >= 70:
-        return Colors.YELLOW
-    elif percentage >= 50:
-        return Colors.CYAN
-    else:
-        return Colors.GREEN
+# ANSI color codes
+COLORS = {
+    'reset': '\033[0m',
+    'bold': '\033[1m',
+    'dim': '\033[2m',
+    'red': '\033[91m',
+    'green': '\033[92m',
+    'yellow': '\033[93m',
+    'blue': '\033[94m',
+    'magenta': '\033[95m',
+    'cyan': '\033[96m',
+    'white': '\033[97m',
+}
 
 
-def format_progress_bar(
-    percentage: float,
-    width: int = 30,
-    fill_char: str = "█",
-    empty_char: str = "░",
-    show_percentage: bool = True,
-    colorize: bool = True
-) -> str:
-    """Create a progress bar string.
-    
-    Args:
-        percentage: Fill percentage (0-100)
-        width: Total width of the bar in characters
-        fill_char: Character for filled portion
-        empty_char: Character for empty portion
-        show_percentage: Whether to append percentage value
-        colorize: Whether to apply color based on percentage
-        
-    Returns:
-        Formatted progress bar string
-    """
-    percentage = max(0, min(100, percentage))
-    filled_width = int(width * percentage / 100)
-    empty_width = width - filled_width
-    
-    bar = fill_char * filled_width + empty_char * empty_width
-    
-    if colorize:
-        color = get_color_for_percentage(percentage)
-        bar = f"{color}{bar}{Colors.RESET}"
-    
-    if show_percentage:
-        return f"[{bar}] {percentage:5.1f}%"
-    return f"[{bar}]"
+def get_color_code(color_name: str) -> str:
+    """Get ANSI color code by name."""
+    return COLORS.get(color_name, COLORS['reset'])
 
 
-def format_bytes(bytes_value: int) -> str:
+def colorize(text: str, color: str) -> str:
+    """Wrap text in ANSI color codes."""
+    return f"{get_color_code(color)}{text}{COLORS['reset']}"
+
+
+def format_bytes(bytes_value: Union[int, float], precision: int = 1) -> str:
     """Format bytes into human-readable string.
     
     Args:
         bytes_value: Number of bytes
+        precision: Decimal places for the result
         
     Returns:
-        Human-readable size string (e.g., '4.5 GB')
+        Formatted string like '1.5 GB' or '256 MB'
     """
-    for unit in ['B', 'KB', 'MB', 'GB', 'TB', 'PB']:
-        if abs(bytes_value) < 1024.0:
-            return f"{bytes_value:6.1f} {unit}"
-        bytes_value /= 1024.0
-    return f"{bytes_value:6.1f} EB"
+    if bytes_value < 0:
+        return "Invalid"
+    
+    units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+    unit_index = 0
+    value = float(bytes_value)
+    
+    while value >= 1024 and unit_index < len(units) - 1:
+        value /= 1024
+        unit_index += 1
+    
+    if unit_index == 0:
+        return f"{int(value)} {units[unit_index]}"
+    
+    return f"{value:.{precision}f} {units[unit_index]}"
 
 
-def format_header(title: str, width: int = 50) -> str:
-    """Create a formatted section header.
+def format_percentage(value: float, precision: int = 1) -> str:
+    """Format a percentage value.
     
     Args:
-        title: Header title text
-        width: Total width of the header
+        value: Percentage value (0-100)
+        precision: Decimal places
         
     Returns:
-        Formatted header string
+        Formatted string like '45.5%'
     """
-    padding = (width - len(title) - 2) // 2
-    line = "─" * padding
-    return f"{Colors.BOLD}{Colors.CYAN}{line} {title} {line}{Colors.RESET}"
+    return f"{value:.{precision}f}%"
 
 
-def format_label_value(label: str, value: str, label_width: int = 15) -> str:
-    """Format a label-value pair with consistent spacing.
+def format_uptime(seconds: Union[int, float]) -> str:
+    """Format uptime in seconds to human-readable string.
     
     Args:
-        label: The label text
-        value: The value text
-        label_width: Width to pad the label to
+        seconds: Uptime in seconds
         
     Returns:
-        Formatted label-value string
+        Formatted string like '2d 5h 30m'
     """
-    return f"{Colors.WHITE}{label:<{label_width}}{Colors.RESET}: {value}"
+    seconds = int(seconds)
+    
+    days = seconds // 86400
+    hours = (seconds % 86400) // 3600
+    minutes = (seconds % 3600) // 60
+    
+    parts = []
+    if days > 0:
+        parts.append(f"{days}d")
+    if hours > 0:
+        parts.append(f"{hours}h")
+    if minutes > 0 or not parts:
+        parts.append(f"{minutes}m")
+    
+    return " ".join(parts)
+
+
+def truncate_text(text: str, max_length: int, suffix: str = "...") -> str:
+    """Truncate text to maximum length with suffix.
+    
+    Args:
+        text: Text to truncate
+        max_length: Maximum length including suffix
+        suffix: Suffix to add if truncated
+        
+    Returns:
+        Truncated text
+    """
+    if len(text) <= max_length:
+        return text
+    
+    return text[:max_length - len(suffix)] + suffix
+
+
+def create_bar(percent: float, width: int = 20, filled_char: str = "█", 
+               empty_char: str = "░", color: str = None) -> str:
+    """Create a simple progress bar string.
+    
+    Args:
+        percent: Percentage value (0-100)
+        width: Total width of the bar
+        filled_char: Character for filled portion
+        empty_char: Character for empty portion
+        color: Optional color name for filled portion
+        
+    Returns:
+        Progress bar string
+    """
+    percent = max(0, min(100, percent))  # Clamp to 0-100
+    filled_width = int((percent / 100) * width)
+    empty_width = width - filled_width
+    
+    filled = filled_char * filled_width
+    empty = empty_char * empty_width
+    
+    if color:
+        filled = colorize(filled, color)
+    
+    return f"{filled}{empty}"
