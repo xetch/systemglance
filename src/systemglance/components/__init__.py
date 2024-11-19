@@ -1,20 +1,24 @@
-"""UI components for systemglance."""
+"""UI components for SystemGlance dashboard."""
 
-from .base import Component
+from .base import BaseComponent
 from .bars import ProgressBar, CPUBar, MemoryBar
-from .panels import Panel, MetricsPanel
-from .disk import DiskUsagePanel, DiskBar
-from .network import NetworkMonitor, NetworkSummary
+from .panels import Panel, MetricPanel, HeaderPanel
+from .disk import DiskComponent, DiskBar
+from .network import NetworkComponent, NetworkStats
+from .processes import ProcessComponent, ProcessSummary
 
 __all__ = [
-    'Component',
-    'ProgressBar',
-    'CPUBar', 
-    'MemoryBar',
-    'Panel',
-    'MetricsPanel',
-    'DiskUsagePanel',
-    'DiskBar',
-    'NetworkMonitor',
-    'NetworkSummary',
+    "BaseComponent",
+    "ProgressBar",
+    "CPUBar",
+    "MemoryBar",
+    "Panel",
+    "MetricPanel",
+    "HeaderPanel",
+    "DiskComponent",
+    "DiskBar",
+    "NetworkComponent",
+    "NetworkStats",
+    "ProcessComponent",
+    "ProcessSummary",
 ]
