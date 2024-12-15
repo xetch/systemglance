@@ -1,156 +1,127 @@
-"""Progress bar components for metric visualization."""
-
-from typing import Optional, Tuple
+"""Progress bar components for visualizing metrics."""
 
 from .base import Component
-from ..formatters import ColorFormatter
+from ..formatters import get_color_for_percent
 
 
 class ProgressBar(Component):
     """A horizontal progress bar component."""
-
-    FILL_CHAR = "█"
-    EMPTY_CHAR = "░"
-
-    def __init__(
-        self,
-        value: float = 0.0,
-        max_value: float = 100.0,
-        width: int = 40,
-        show_percentage: bool = True,
-        color_thresholds: Optional[Tuple[float, float]] = None,
-    ):
+    
+    def __init__(self, width: int = 40, show_percent: bool = True,
+                 fill_char: str = "█", empty_char: str = "░"):
         """Initialize progress bar.
-
+        
         Args:
-            value: Current value.
-            max_value: Maximum value (100%).
-            width: Bar width in characters.
-            show_percentage: Whether to show percentage label.
-            color_thresholds: Tuple of (warning, critical) thresholds.
+            width: Total width of the bar in characters
+            show_percent: Whether to show percentage value
+            fill_char: Character for filled portion
+            empty_char: Character for empty portion
         """
-        super().__init__(width=width)
-        self._value = value
-        self._max_value = max_value
-        self._show_percentage = show_percentage
-        self._color_thresholds = color_thresholds or (70.0, 90.0)
-
-    @property
-    def value(self) -> float:
-        """Get current value."""
-        return self._value
-
-    @value.setter
-    def value(self, val: float) -> None:
-        """Set current value."""
-        self._value = max(0.0, min(val, self._max_value))
-
-    @property
-    def percentage(self) -> float:
-        """Get value as percentage."""
-        if self._max_value == 0:
-            return 0.0
-        return (self._value / self._max_value) * 100.0
-
-    def _get_color(self) -> str:
-        """Get color based on current percentage."""
-        pct = self.percentage
-        warning, critical = self._color_thresholds
-
-        if pct >= critical:
-            return "red"
-        elif pct >= warning:
-            return "yellow"
-        return "green"
-
-    def render(self) -> str:
-        """Render the progress bar."""
-        bar_width = self._width
-        if self._show_percentage:
-            bar_width -= 7  # Space for " XXX.X%"
-
-        filled = int((self.percentage / 100.0) * bar_width)
+        super().__init__(width=width, height=1)
+        self.show_percent = show_percent
+        self.fill_char = fill_char
+        self.empty_char = empty_char
+    
+    def render(self, percent: float, label: str = "", color: bool = True) -> str:
+        """Render the progress bar.
+        
+        Args:
+            percent: Value between 0 and 100
+            label: Optional label to show before the bar
+            color: Whether to use color codes
+            
+        Returns:
+            Formatted progress bar string
+        """
+        # Clamp percent to valid range
+        percent = max(0.0, min(100.0, percent))
+        
+        # Calculate bar width accounting for label and percentage display
+        bar_width = self.width
+        if label:
+            bar_width -= len(label) + 1
+        if self.show_percent:
+            bar_width -= 7  # " XXX.X%"
+        
+        # Ensure minimum bar width
+        bar_width = max(10, bar_width)
+        
+        filled = int((percent / 100) * bar_width)
+        # Handle edge case where percent rounds to more than bar_width
+        filled = min(filled, bar_width)
         empty = bar_width - filled
-
-        bar = self.FILL_CHAR * filled + self.EMPTY_CHAR * empty
-        color = self._get_color()
-        colored_bar = ColorFormatter.colorize(bar, color)
-
-        if self._show_percentage:
-            return f"{colored_bar} {self.percentage:5.1f}%"
-        return colored_bar
+        
+        bar = self.fill_char * filled + self.empty_char * empty
+        
+        if color:
+            color_code = get_color_for_percent(percent)
+            bar = f"{color_code}{bar}\033[0m"
+        
+        parts = []
+        if label:
+            parts.append(label)
+        parts.append(f"[{bar}]")
+        if self.show_percent:
+            parts.append(f"{percent:5.1f}%")
+        
+        return " ".join(parts)
 
 
 class CPUBar(ProgressBar):
-    """Progress bar optimized for CPU usage display."""
-
-    def __init__(
-        self,
-        value: float = 0.0,
-        width: int = 40,
-        core_id: Optional[int] = None,
-    ):
-        """Initialize CPU bar.
-
+    """Progress bar specifically for CPU usage."""
+    
+    def __init__(self, width: int = 50):
+        super().__init__(width=width)
+    
+    def render(self, cpu_percent: float, core_id: int = None) -> str:
+        """Render CPU usage bar.
+        
         Args:
-            value: CPU usage percentage.
-            width: Bar width.
-            core_id: Optional core identifier.
+            cpu_percent: CPU usage percentage
+            core_id: Optional core number for per-core display
         """
-        super().__init__(
-            value=value,
-            max_value=100.0,
-            width=width,
-            show_percentage=True,
-            color_thresholds=(60.0, 85.0),
-        )
-        self._core_id = core_id
-
-    def render(self) -> str:
-        """Render CPU bar with optional core label."""
-        bar = super().render()
-        if self._core_id is not None:
-            return f"Core {self._core_id}: {bar}"
-        return f"CPU: {bar}"
+        if core_id is not None:
+            label = f"Core {core_id:2d}"
+        else:
+            label = "CPU    "
+        return super().render(cpu_percent, label=label)
 
 
 class MemoryBar(ProgressBar):
-    """Progress bar for memory usage display."""
-
-    def __init__(
-        self,
-        used: float = 0.0,
-        total: float = 100.0,
-        width: int = 40,
-    ):
-        """Initialize memory bar.
-
+    """Progress bar specifically for memory usage."""
+    
+    def __init__(self, width: int = 50):
+        super().__init__(width=width)
+    
+    def render(self, memory_percent: float, used_gb: float = None, 
+               total_gb: float = None) -> str:
+        """Render memory usage bar.
+        
         Args:
-            used: Used memory in bytes.
-            total: Total memory in bytes.
-            width: Bar width.
+            memory_percent: Memory usage percentage
+            used_gb: Used memory in GB (optional)
+            total_gb: Total memory in GB (optional)
         """
-        super().__init__(
-            value=used,
-            max_value=total,
-            width=width,
-            show_percentage=True,
-            color_thresholds=(70.0, 90.0),
-        )
-        self._used = used
-        self._total = total
+        label = "Memory "
+        base = super().render(memory_percent, label=label)
+        
+        if used_gb is not None and total_gb is not None:
+            return f"{base} ({used_gb:.1f}/{total_gb:.1f} GB)"
+        return base
 
-    def _format_size(self, size: float) -> str:
-        """Format size in human-readable format."""
-        for unit in ["B", "KB", "MB", "GB", "TB"]:
-            if size < 1024.0:
-                return f"{size:.1f}{unit}"
-            size /= 1024.0
-        return f"{size:.1f}PB"
 
-    def render(self) -> str:
-        """Render memory bar with size labels."""
-        bar = super().render()
-        used_str = self._format_size(self._used)
-        total_str = self._format_size(self._total)
-        return f"MEM: {bar} ({used_str}/{total_str})"
+class SwapBar(ProgressBar):
+    """Progress bar for swap usage."""
+    
+    def __init__(self, width: int = 50):
+        super().__init__(width=width)
+    
+    def render(self, swap_percent: float, used_gb: float = None,
+               total_gb: float = None) -> str:
+        """Render swap usage bar."""
+        label = "Swap   "
+        base = super().render(swap_percent, label=label)
+        
+        if used_gb is not None and total_gb is not None:
+            return f"{base} ({used_gb:.1f}/{total_gb:.1f} GB)"
+        return base

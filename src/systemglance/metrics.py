@@ -1,20 +1,18 @@
-"""System metrics collection module for SystemGlance."""
+"""System metrics collection module."""
 
 import psutil
-from typing import Dict, Any, List, Optional
 from dataclasses import dataclass
-from datetime import datetime
+from typing import List, Optional
 
 
 @dataclass
 class CPUMetrics:
     """CPU usage metrics."""
     percent: float
-    per_cpu: List[float]
-    count: int
-    count_logical: int
-    freq_current: Optional[float] = None
-    freq_max: Optional[float] = None
+    per_core: List[float]
+    frequency_current: Optional[float] = None
+    frequency_max: Optional[float] = None
+    load_avg: Optional[tuple] = None
 
 
 @dataclass
@@ -32,57 +30,79 @@ class MemoryMetrics:
 @dataclass
 class DiskMetrics:
     """Disk usage metrics for a single partition."""
-    device: str
     mountpoint: str
+    device: str
     total: int
     used: int
     free: int
     percent: float
-    fstype: str
+
+
+@dataclass
+class NetworkMetrics:
+    """Network I/O metrics."""
+    bytes_sent: int
+    bytes_recv: int
+    packets_sent: int
+    packets_recv: int
+    errors_in: int
+    errors_out: int
 
 
 @dataclass
 class ProcessMetrics:
-    """Process summary metrics."""
-    total: int
-    running: int
-    sleeping: int
-    stopped: int
-    zombie: int
+    """Process information."""
+    pid: int
+    name: str
+    cpu_percent: float
+    memory_percent: float
+    status: str
 
 
 class MetricsCollector:
-    """Collects system metrics from various sources."""
+    """Collects system metrics using psutil."""
+    
+    _cpu_percent_initialized: bool = False
     
     def __init__(self):
         """Initialize the metrics collector."""
-        self._last_collection: Optional[datetime] = None
+        # Initialize CPU percent measurement (first call returns 0.0)
+        if not MetricsCollector._cpu_percent_initialized:
+            psutil.cpu_percent(interval=None)
+            psutil.cpu_percent(interval=None, percpu=True)
+            MetricsCollector._cpu_percent_initialized = True
     
-    def get_cpu_metrics(self) -> CPUMetrics:
-        """
-        Collect CPU metrics.
+    def get_cpu(self) -> CPUMetrics:
+        """Collect CPU metrics."""
+        # Use non-blocking call after initialization
+        percent = psutil.cpu_percent(interval=None)
+        per_core = psutil.cpu_percent(interval=None, percpu=True)
         
-        Returns:
-            CPUMetrics object with current CPU stats
-        """
-        cpu_freq = psutil.cpu_freq()
+        # Ensure valid percentages (0-100 range)
+        percent = max(0.0, min(100.0, percent))
+        per_core = [max(0.0, min(100.0, p)) for p in per_core]
+        
+        # Get frequency if available
+        freq = psutil.cpu_freq()
+        freq_current = freq.current if freq else None
+        freq_max = freq.max if freq else None
+        
+        # Get load average (Unix only)
+        try:
+            load_avg = psutil.getloadavg()
+        except (AttributeError, OSError):
+            load_avg = None
         
         return CPUMetrics(
-            percent=psutil.cpu_percent(interval=0.1),
-            per_cpu=psutil.cpu_percent(percpu=True),
-            count=psutil.cpu_count(logical=False) or 1,
-            count_logical=psutil.cpu_count(logical=True) or 1,
-            freq_current=cpu_freq.current if cpu_freq else None,
-            freq_max=cpu_freq.max if cpu_freq else None
+            percent=percent,
+            per_core=per_core,
+            frequency_current=freq_current,
+            frequency_max=freq_max,
+            load_avg=load_avg
         )
     
-    def get_memory_metrics(self) -> MemoryMetrics:
-        """
-        Collect memory metrics.
-        
-        Returns:
-            MemoryMetrics object with current memory stats
-        """
+    def get_memory(self) -> MemoryMetrics:
+        """Collect memory metrics."""
         mem = psutil.virtual_memory()
         swap = psutil.swap_memory()
         
@@ -90,113 +110,71 @@ class MetricsCollector:
             total=mem.total,
             available=mem.available,
             used=mem.used,
-            percent=mem.percent,
+            percent=max(0.0, min(100.0, mem.percent)),
             swap_total=swap.total,
             swap_used=swap.used,
-            swap_percent=swap.percent
+            swap_percent=max(0.0, min(100.0, swap.percent))
         )
     
-    def get_disk_metrics(self) -> List[DiskMetrics]:
-        """
-        Collect disk metrics for all partitions.
-        
-        Returns:
-            List of DiskMetrics objects for each partition
-        """
-        metrics = []
+    def get_disks(self) -> List[DiskMetrics]:
+        """Collect disk metrics for all mounted partitions."""
+        disks = []
         
         for partition in psutil.disk_partitions(all=False):
             try:
                 usage = psutil.disk_usage(partition.mountpoint)
-                metrics.append(DiskMetrics(
-                    device=partition.device,
+                disks.append(DiskMetrics(
                     mountpoint=partition.mountpoint,
+                    device=partition.device,
                     total=usage.total,
                     used=usage.used,
                     free=usage.free,
-                    percent=usage.percent,
-                    fstype=partition.fstype
+                    percent=max(0.0, min(100.0, usage.percent))
                 ))
-            except (PermissionError, OSError):
+            except (PermissionError, OSError, FileNotFoundError):
+                # Skip partitions we can't access
                 continue
         
-        return metrics
+        return disks
     
-    def get_process_metrics(self) -> ProcessMetrics:
-        """
-        Collect process summary metrics.
+    def get_network(self) -> NetworkMetrics:
+        """Collect network I/O metrics."""
+        net = psutil.net_io_counters()
         
-        Returns:
-            ProcessMetrics object with process counts by state
-        """
-        total = 0
-        running = 0
-        sleeping = 0
-        stopped = 0
-        zombie = 0
-        
-        for proc in psutil.process_iter(['status']):
-            try:
-                status = proc.info['status']
-                total += 1
-                
-                if status == psutil.STATUS_RUNNING:
-                    running += 1
-                elif status == psutil.STATUS_SLEEPING:
-                    sleeping += 1
-                elif status == psutil.STATUS_STOPPED:
-                    stopped += 1
-                elif status == psutil.STATUS_ZOMBIE:
-                    zombie += 1
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
-        
-        return ProcessMetrics(
-            total=total,
-            running=running,
-            sleeping=sleeping,
-            stopped=stopped,
-            zombie=zombie
+        return NetworkMetrics(
+            bytes_sent=net.bytes_sent,
+            bytes_recv=net.bytes_recv,
+            packets_sent=net.packets_sent,
+            packets_recv=net.packets_recv,
+            errors_in=net.errin,
+            errors_out=net.errout
         )
     
-    def get_all_metrics(self) -> Dict[str, Any]:
-        """
-        Collect all system metrics.
+    def get_processes(self, limit: int = 10, sort_by: str = 'cpu') -> List[ProcessMetrics]:
+        """Collect top processes by CPU or memory usage."""
+        processes = []
         
-        Returns:
-            Dictionary containing all metrics
-        """
-        self._last_collection = datetime.now()
+        for proc in psutil.process_iter(['pid', 'name', 'cpu_percent', 'memory_percent', 'status']):
+            try:
+                info = proc.info
+                # Skip processes with None values
+                if info['cpu_percent'] is None or info['memory_percent'] is None:
+                    continue
+                    
+                processes.append(ProcessMetrics(
+                    pid=info['pid'],
+                    name=info['name'] or 'Unknown',
+                    cpu_percent=max(0.0, info['cpu_percent']),
+                    memory_percent=max(0.0, min(100.0, info['memory_percent'])),
+                    status=info['status'] or 'unknown'
+                ))
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
         
-        return {
-            'cpu': self.get_cpu_metrics(),
-            'memory': self.get_memory_metrics(),
-            'disks': self.get_disk_metrics(),
-            'processes': self.get_process_metrics(),
-            'timestamp': self._last_collection
-        }
-    
-    @property
-    def last_collection_time(self) -> Optional[datetime]:
-        """Get the timestamp of the last collection."""
-        return self._last_collection
-
-
-# Module-level convenience functions
-_collector = MetricsCollector()
-
-def get_cpu_percent() -> float:
-    """Get current CPU usage percentage."""
-    return psutil.cpu_percent(interval=0.1)
-
-def get_memory_percent() -> float:
-    """Get current memory usage percentage."""
-    return psutil.virtual_memory().percent
-
-def get_disk_percent(path: str = "/") -> float:
-    """Get disk usage percentage for the given path."""
-    return psutil.disk_usage(path).percent
-
-def get_all() -> Dict[str, Any]:
-    """Get all system metrics."""
-    return _collector.get_all_metrics()
+        # Sort by requested field
+        if sort_by == 'memory':
+            processes.sort(key=lambda p: p.memory_percent, reverse=True)
+        else:
+            processes.sort(key=lambda p: p.cpu_percent, reverse=True)
+        
+        return processes[:limit]

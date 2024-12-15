@@ -1,151 +1,109 @@
-"""Disk space visualization components with color-coded warnings."""
+"""Disk space visualization components."""
 
-from typing import List, Tuple, Optional
-import psutil
+from typing import List
+from .base import Component
+from .bars import ProgressBar
+from ..metrics import DiskMetrics
+from ..formatters import format_bytes, get_color_for_percent
 
-from .base import BaseComponent
-from ..formatters import format_bytes, get_color_code, COLORS
 
-
-class DiskUsageBar(BaseComponent):
-    """Displays disk usage for a single partition with color-coded warnings."""
+class DiskPanel(Component):
+    """Panel displaying disk usage for all mounted partitions."""
     
-    # Threshold percentages for color coding
+    # Warning thresholds
     WARNING_THRESHOLD = 70
     CRITICAL_THRESHOLD = 90
     
-    def __init__(self, mount_point: str = "/", width: int = 40, show_details: bool = True):
-        super().__init__(width=width)
-        self.mount_point = mount_point
-        self.show_details = show_details
+    def __init__(self, width: int = 60):
+        super().__init__(width=width, height=10)
+        self.bar = ProgressBar(width=30)
     
-    def get_usage_color(self, percent: float) -> str:
-        """Get color based on usage percentage."""
+    def get_status_indicator(self, percent: float) -> str:
+        """Get status indicator based on usage percentage."""
+        # Clamp percent to valid range
+        percent = max(0.0, min(100.0, percent))
+        
         if percent >= self.CRITICAL_THRESHOLD:
-            return COLORS['red']
+            return "\033[91m●\033[0m"  # Red dot
         elif percent >= self.WARNING_THRESHOLD:
-            return COLORS['yellow']
-        return COLORS['green']
+            return "\033[93m●\033[0m"  # Yellow dot
+        else:
+            return "\033[92m●\033[0m"  # Green dot
     
-    def get_disk_usage(self) -> Optional[Tuple[int, int, int, float]]:
-        """Get disk usage statistics for the mount point."""
-        try:
-            usage = psutil.disk_usage(self.mount_point)
-            return usage.total, usage.used, usage.free, usage.percent
-        except (PermissionError, FileNotFoundError):
-            return None
-    
-    def render(self) -> str:
-        """Render the disk usage bar."""
-        usage = self.get_disk_usage()
+    def render(self, disks: List[DiskMetrics]) -> str:
+        """Render disk usage panel.
         
-        if usage is None:
-            return f"Disk ({self.mount_point}): [Unavailable]"
-        
-        total, used, free, percent = usage
-        color = self.get_usage_color(percent)
-        reset = COLORS['reset']
-        
-        # Calculate bar segments
-        bar_width = self.width - 2  # Account for brackets
-        filled = int((percent / 100) * bar_width)
-        empty = bar_width - filled
-        
-        # Build the bar
-        bar = f"[{color}{'█' * filled}{reset}{'░' * empty}]"
-        
-        # Build the label
-        label = f"Disk ({self.mount_point})"
-        
-        if self.show_details:
-            details = f" {format_bytes(used)}/{format_bytes(total)} ({percent:.1f}%)"
-            return f"{label}: {bar}{details}"
-        
-        return f"{label}: {bar} {percent:.1f}%"
-
-
-class DiskPanel(BaseComponent):
-    """Panel displaying all disk partitions."""
-    
-    def __init__(self, width: int = 60, show_removable: bool = False):
-        super().__init__(width=width)
-        self.show_removable = show_removable
-        self._disk_bars: List[DiskUsageBar] = []
-        self._refresh_partitions()
-    
-    def _refresh_partitions(self) -> None:
-        """Refresh the list of disk partitions."""
-        self._disk_bars = []
-        
-        partitions = psutil.disk_partitions(all=self.show_removable)
-        
-        for partition in partitions:
-            # Skip certain filesystem types
-            if partition.fstype in ('squashfs', 'tmpfs', 'devtmpfs'):
-                continue
+        Args:
+            disks: List of disk metrics to display
             
-            # Skip if we can't access the partition
-            try:
-                psutil.disk_usage(partition.mountpoint)
-            except (PermissionError, FileNotFoundError):
-                continue
-            
-            bar = DiskUsageBar(
-                mount_point=partition.mountpoint,
-                width=self.width - 4,
-                show_details=True
-            )
-            self._disk_bars.append(bar)
-    
-    def render(self) -> str:
-        """Render the disk panel."""
+        Returns:
+            Formatted multi-line string
+        """
         lines = []
+        lines.append("\033[1m📁 Disk Usage\033[0m")
+        lines.append("─" * self.width)
         
-        # Header
-        header = "═" * self.width
-        title = " Disk Usage "
-        title_pos = (self.width - len(title)) // 2
-        header = header[:title_pos] + title + header[title_pos + len(title):]
-        lines.append(header)
+        if not disks:
+            lines.append("  No disk information available")
+            return "\n".join(lines)
         
-        # Render each disk bar
-        for disk_bar in self._disk_bars:
-            lines.append(f"  {disk_bar.render()}")
+        for disk in disks:
+            # Clamp percent to valid range
+            percent = max(0.0, min(100.0, disk.percent))
+            
+            status = self.get_status_indicator(percent)
+            
+            # Truncate long mountpoints
+            mountpoint = disk.mountpoint
+            max_mount_len = 15
+            if len(mountpoint) > max_mount_len:
+                mountpoint = "..." + mountpoint[-(max_mount_len - 3):]
+            
+            # Format sizes safely
+            try:
+                used_str = format_bytes(disk.used)
+                total_str = format_bytes(disk.total)
+            except (ValueError, TypeError):
+                used_str = "N/A"
+                total_str = "N/A"
+            
+            bar = self.bar.render(percent, color=True)
+            
+            line = f"{status} {mountpoint:<15} {bar} {used_str:>8}/{total_str:<8}"
+            lines.append(line)
         
-        if not self._disk_bars:
-            lines.append("  No disk partitions available")
-        
-        # Footer
-        lines.append("═" * self.width)
+        lines.append("─" * self.width)
+        lines.append(self._render_legend())
         
         return "\n".join(lines)
     
-    def refresh(self) -> None:
-        """Refresh partition list."""
-        self._refresh_partitions()
+    def _render_legend(self) -> str:
+        """Render the color legend."""
+        return (
+            f"\033[92m●\033[0m <{self.WARNING_THRESHOLD}%  "
+            f"\033[93m●\033[0m {self.WARNING_THRESHOLD}-{self.CRITICAL_THRESHOLD}%  "
+            f"\033[91m●\033[0m >{self.CRITICAL_THRESHOLD}%"
+        )
 
 
-def get_disk_warning_status() -> Tuple[bool, List[str]]:
-    """Check if any disks are in warning or critical state.
+class DiskCompact(Component):
+    """Compact single-line disk display."""
     
-    Returns:
-        Tuple of (has_warning, list of warning messages)
-    """
-    warnings = []
+    def __init__(self):
+        super().__init__(width=40, height=1)
     
-    for partition in psutil.disk_partitions(all=False):
-        try:
-            usage = psutil.disk_usage(partition.mountpoint)
+    def render(self, disk: DiskMetrics) -> str:
+        """Render compact disk info."""
+        if disk is None:
+            return "Disk: N/A"
             
-            if usage.percent >= DiskUsageBar.CRITICAL_THRESHOLD:
-                warnings.append(
-                    f"CRITICAL: {partition.mountpoint} is {usage.percent:.1f}% full"
-                )
-            elif usage.percent >= DiskUsageBar.WARNING_THRESHOLD:
-                warnings.append(
-                    f"WARNING: {partition.mountpoint} is {usage.percent:.1f}% full"
-                )
-        except (PermissionError, FileNotFoundError):
-            continue
-    
-    return len(warnings) > 0, warnings
+        # Clamp percent to valid range
+        percent = max(0.0, min(100.0, disk.percent))
+        color = get_color_for_percent(percent)
+        
+        try:
+            free_str = format_bytes(disk.free)
+        except (ValueError, TypeError):
+            free_str = "N/A"
+        
+        return f"Disk: {color}{percent:.1f}%\033[0m free: {free_str}"
