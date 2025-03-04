@@ -1,127 +1,167 @@
-"""Progress bar components for visualizing metrics."""
+"""Progress bar components for metric visualization."""
+
+from typing import Optional
 
 from .base import Component
-from ..formatters import get_color_for_percent
+from ..themes import get_theme
 
 
 class ProgressBar(Component):
-    """A horizontal progress bar component."""
+    """Horizontal progress bar with percentage display."""
     
-    def __init__(self, width: int = 40, show_percent: bool = True,
-                 fill_char: str = "█", empty_char: str = "░"):
-        """Initialize progress bar.
-        
-        Args:
-            width: Total width of the bar in characters
-            show_percent: Whether to show percentage value
-            fill_char: Character for filled portion
-            empty_char: Character for empty portion
-        """
-        super().__init__(width=width, height=1)
-        self.show_percent = show_percent
+    def __init__(
+        self,
+        width: int = 40,
+        fill_char: str = "█",
+        empty_char: str = "░",
+        show_percentage: bool = True,
+    ):
+        super().__init__()
+        self.width = width
         self.fill_char = fill_char
         self.empty_char = empty_char
+        self.show_percentage = show_percentage
+        self._percentage = 0.0
+        self._label = ""
     
-    def render(self, percent: float, label: str = "", color: bool = True) -> str:
-        """Render the progress bar.
+    def set_value(self, percentage: float, label: str = "") -> None:
+        """Update the bar value."""
+        self._percentage = max(0.0, min(100.0, percentage))
+        self._label = label
+    
+    def render(self) -> str:
+        """Render the progress bar."""
+        theme = get_theme()
         
-        Args:
-            percent: Value between 0 and 100
-            label: Optional label to show before the bar
-            color: Whether to use color codes
-            
-        Returns:
-            Formatted progress bar string
-        """
-        # Clamp percent to valid range
-        percent = max(0.0, min(100.0, percent))
+        filled_width = int((self._percentage / 100) * self.width)
+        empty_width = self.width - filled_width
         
-        # Calculate bar width accounting for label and percentage display
-        bar_width = self.width
-        if label:
-            bar_width -= len(label) + 1
-        if self.show_percent:
-            bar_width -= 7  # " XXX.X%"
+        # Get color based on percentage
+        color = theme.get_status_color(self._percentage)
+        reset = "\033[0m"
         
-        # Ensure minimum bar width
-        bar_width = max(10, bar_width)
+        bar = f"{color}{self.fill_char * filled_width}{reset}"
+        bar += f"{theme.muted}{self.empty_char * empty_width}{reset}"
         
-        filled = int((percent / 100) * bar_width)
-        # Handle edge case where percent rounds to more than bar_width
-        filled = min(filled, bar_width)
-        empty = bar_width - filled
+        result = ""
+        if self._label:
+            result += f"{theme.foreground}{self._label}: {reset}"
         
-        bar = self.fill_char * filled + self.empty_char * empty
+        result += f"[{bar}]"
         
-        if color:
-            color_code = get_color_for_percent(percent)
-            bar = f"{color_code}{bar}\033[0m"
+        if self.show_percentage:
+            result += f" {color}{self._percentage:5.1f}%{reset}"
         
-        parts = []
-        if label:
-            parts.append(label)
-        parts.append(f"[{bar}]")
-        if self.show_percent:
-            parts.append(f"{percent:5.1f}%")
-        
-        return " ".join(parts)
+        return result
 
 
-class CPUBar(ProgressBar):
-    """Progress bar specifically for CPU usage."""
+class VerticalBar(Component):
+    """Vertical bar for compact displays."""
     
-    def __init__(self, width: int = 50):
-        super().__init__(width=width)
+    BLOCKS = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
     
-    def render(self, cpu_percent: float, core_id: int = None) -> str:
-        """Render CPU usage bar.
-        
-        Args:
-            cpu_percent: CPU usage percentage
-            core_id: Optional core number for per-core display
-        """
-        if core_id is not None:
-            label = f"Core {core_id:2d}"
-        else:
-            label = "CPU    "
-        return super().render(cpu_percent, label=label)
+    def __init__(self, height: int = 8):
+        super().__init__()
+        self.height = height
+        self._percentage = 0.0
+    
+    def set_value(self, percentage: float) -> None:
+        """Update the bar value."""
+        self._percentage = max(0.0, min(100.0, percentage))
+    
+    def render(self) -> str:
+        """Render single character representing the value."""
+        theme = get_theme()
+        index = int((self._percentage / 100) * (len(self.BLOCKS) - 1))
+        color = theme.get_status_color(self._percentage)
+        reset = "\033[0m"
+        return f"{color}{self.BLOCKS[index]}{reset}"
 
 
-class MemoryBar(ProgressBar):
-    """Progress bar specifically for memory usage."""
+class SparkLine(Component):
+    """Sparkline chart for historical data."""
     
-    def __init__(self, width: int = 50):
-        super().__init__(width=width)
+    BLOCKS = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
     
-    def render(self, memory_percent: float, used_gb: float = None, 
-               total_gb: float = None) -> str:
-        """Render memory usage bar.
+    def __init__(self, width: int = 20):
+        super().__init__()
+        self.width = width
+        self._values: list = []
+    
+    def add_value(self, value: float) -> None:
+        """Add a value to the sparkline."""
+        self._values.append(value)
+        if len(self._values) > self.width:
+            self._values.pop(0)
+    
+    def set_values(self, values: list) -> None:
+        """Set all values at once."""
+        self._values = list(values[-self.width:])
+    
+    def render(self) -> str:
+        """Render the sparkline."""
+        if not self._values:
+            return " " * self.width
         
-        Args:
-            memory_percent: Memory usage percentage
-            used_gb: Used memory in GB (optional)
-            total_gb: Total memory in GB (optional)
-        """
-        label = "Memory "
-        base = super().render(memory_percent, label=label)
+        theme = get_theme()
+        min_val = min(self._values)
+        max_val = max(self._values)
+        val_range = max_val - min_val if max_val != min_val else 1
         
-        if used_gb is not None and total_gb is not None:
-            return f"{base} ({used_gb:.1f}/{total_gb:.1f} GB)"
-        return base
+        result = ""
+        reset = "\033[0m"
+        
+        for value in self._values:
+            normalized = (value - min_val) / val_range
+            index = int(normalized * (len(self.BLOCKS) - 1))
+            color = theme.get_status_color(value)
+            result += f"{color}{self.BLOCKS[index]}{reset}"
+        
+        # Pad with spaces if needed
+        result += " " * (self.width - len(self._values))
+        
+        return result
 
 
-class SwapBar(ProgressBar):
-    """Progress bar for swap usage."""
+class DualBar(Component):
+    """Dual progress bar for comparing two values."""
     
-    def __init__(self, width: int = 50):
-        super().__init__(width=width)
+    def __init__(self, width: int = 40):
+        super().__init__()
+        self.width = width
+        self._value1 = 0.0
+        self._value2 = 0.0
+        self._label1 = ""
+        self._label2 = ""
     
-    def render(self, swap_percent: float, used_gb: float = None,
-               total_gb: float = None) -> str:
-        """Render swap usage bar."""
-        label = "Swap   "
-        base = super().render(swap_percent, label=label)
+    def set_values(
+        self,
+        value1: float,
+        value2: float,
+        label1: str = "",
+        label2: str = ""
+    ) -> None:
+        """Set both values."""
+        self._value1 = max(0.0, min(100.0, value1))
+        self._value2 = max(0.0, min(100.0, value2))
+        self._label1 = label1
+        self._label2 = label2
+    
+    def render(self) -> str:
+        """Render the dual bar."""
+        theme = get_theme()
+        reset = "\033[0m"
         
-        if used_gb is not None and total_gb is not None:
-            return f"{base} ({used_gb:.1f}/{total_gb:.1f} GB)"
-        return base
+        half_width = self.width // 2
+        
+        # First bar
+        filled1 = int((self._value1 / 100) * half_width)
+        color1 = theme.get_status_color(self._value1)
+        bar1 = f"{color1}{'█' * filled1}{reset}{theme.muted}{'░' * (half_width - filled1)}{reset}"
+        
+        # Second bar
+        filled2 = int((self._value2 / 100) * half_width)
+        color2 = theme.get_status_color(self._value2)
+        bar2 = f"{color2}{'█' * filled2}{reset}{theme.muted}{'░' * (half_width - filled2)}{reset}"
+        
+        return f"[{bar1}|{bar2}]"
