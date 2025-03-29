@@ -1,13 +1,14 @@
-"""UI components for systemglance."""
+"""Dashboard components for systemglance."""
 
 from .base import Component
 from .bars import ProgressBar, CPUBar, MemoryBar
 from .panels import Panel, MetricsPanel
-from .disk import DiskPanel, DiskBar
+from .disk import DiskPanel
 from .network import NetworkPanel
-from .processes import ProcessPanel
+from .processes import ProcessesPanel
 from .help_panel import HelpPanel
-from .system_info import SystemInfoPanel, get_uptime, get_load_average
+from .system_info import SystemInfoPanel
+from .alerts_panel import AlertsPanel
 
 __all__ = [
     "Component",
@@ -17,11 +18,9 @@ __all__ = [
     "Panel",
     "MetricsPanel",
     "DiskPanel",
-    "DiskBar",
     "NetworkPanel",
-    "ProcessPanel",
+    "ProcessesPanel",
     "HelpPanel",
     "SystemInfoPanel",
-    "get_uptime",
-    "get_load_average",
+    "AlertsPanel",
 ]
