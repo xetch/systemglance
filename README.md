@@ -4,4 +4,4 @@ A terminal-based dashboard that displays real-time system metrics at a glance
 
 ## Updates
 
-Commit 16
+Commit 17
